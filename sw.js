@@ -1,1 +1,42 @@
-const CACHE='blog-writing-concierge-v19';const ASSETS=['./','./index.html','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png','./references/kotopapa.jpg','./references/mama.png','./references/daughter.png'];self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));self.skipWaiting()});self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('blog-writing-concierge-')&&k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const url=new URL(e.request.url);if(url.origin!==self.location.origin)return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy))}return r}).catch(()=>caches.match(e.request)))})
+const CACHE_NAME = 'blog-writing-concierge-v19-audit1';
+const CORE_ASSETS = ['./index.html','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png','./references/kotopapa.jpg','./references/mama.png','./references/daughter.png'];
+const scope = self.registration.scope;
+const assets = new Set(CORE_ASSETS.map(path => new URL(path, scope).href));
+
+self.addEventListener('install', event => {
+  const requests = [...assets].map(url => new Request(url, {cache: 'reload'}));
+  event.waitUntil(caches.open(CACHE_NAME)
+    .then(cache => cache.addAll(requests))
+    .then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys
+      .filter(key => key.startsWith('blog-writing-concierge-') && key !== CACHE_NAME)
+      .map(key => caches.delete(key))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || !request.url.startsWith(scope)) return;
+  const url = new URL(request.url);
+  url.search = '';
+  // The directory and index.html share one offline copy.
+  const key = url.href === scope ? new URL('index.html', scope).href : url.href;
+  if (!assets.has(key)) return;
+  event.respondWith((async () => {
+    let response;
+    try {
+      response = await fetch(request, {cache: 'no-cache'});
+    } catch {
+      return (await caches.match(key, {cacheName: CACHE_NAME})) || Response.error();
+    }
+    if (response.status === 200 && !response.redirected) {
+      const copy = response.clone();
+      event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(key, copy)).catch(() => {}));
+    }
+    return response;
+  })());
+});
